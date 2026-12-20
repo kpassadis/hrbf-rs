@@ -1,3 +1,7 @@
+# HRBF — Heterogeneous Radial Basis Forests
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25455149.svg)](https://doi.org/10.5281/zenodo.25455149)
+
 ## License & Attribution
 
 - **Source code (`src/`, `Cargo.toml`):** Licensed under the [MIT License](LICENSE).
@@ -12,6 +16,3 @@ The architecture and its mathematical foundations are documented in the accompan
 
 The implementation is under active development. Experimental validation and systematic ablation studies are pending.
 
-# HRBF — Heterogeneous Radial Basis Forests
-
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25455149.svg)](https://doi.org/10.5281/zenodo.25455149)
