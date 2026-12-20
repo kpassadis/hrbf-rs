@@ -42,3 +42,5 @@ abstract: >-
   specification, mathematical foundations and preliminary
   Rust implementation. Empirical validation and systematic
   ablation studies are planned in subsequent releases.
+
+  doi: "10.5281/zenodo.25455149"
