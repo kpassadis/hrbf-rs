@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software or theoretical framework, please cite it as below."
+type: software
+title: "hrbf-rs: Heterogeneous Radial Basis Function Ensemble Framework"
+version: 0.1.0
+date-released: 2026-12-20
+license: MIT
+repository-code: "https://github.com/kpassadis/hrbf-rs"
+authors:
+  - family-names: "Passadis"
+    given-names: "Kostas"
+    email: "kpassadis@gmail.com"
+    # orcid: "https://orcid.org/0000-0000-0000-0000"  # Uncomment if you have an ORCID
+keywords:
+  - radial basis function networks
+  - ensemble learning
+  - implicit regularization
+  - fuzzy clustering
+  - subspace clustering
+  - rust
+abstract: >-
+  Initial v0.1.0 crate skeleton and theoretical specification for the
+  Heterogeneous Radial Basis Function (HRBF) ensemble architecture, combining
+  multi-geometry unsupervised prototype extractors (FCM, PCM, GMM, Subspace
+  K-Means) with bagged random-subspace Ridge readouts, exact post-training
+  linear collapse, and covariance-dependent implicit regularization.
