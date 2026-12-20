@@ -1,0 +1,487 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[english, bidi=basic, provide=*]{babel}
+\babelprovide[import, onchar=ids fonts]{english}
+\babelfont{rm}{Noto Sans}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{hyperref}
+
+\definecolor{accent}{HTML}{1E3A5F}
+\definecolor{muted}{HTML}{475569}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=accent,
+    citecolor=accent,
+    urlcolor=accent,
+    pdftitle={Heterogeneous Radial Basis Function (HRBF): Theoretical Framework and Algorithmic Overview}
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator{\diag}{diag}
+\DeclareMathOperator{\blockdiag}{blockdiag}
+\DeclareMathOperator{\Cov}{Cov}
+\DeclareMathOperator{\Var}{Var}
+\DeclareMathOperator{\supp}{supp}
+\DeclareMathOperator{\range}{range}
+\DeclareMathOperator{\mode}{mode}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{\color{accent}Heterogeneous Radial Basis Function (HRBF):}\\
+\large Theoretical Framework, Implicit Regularization, and Algorithmic Overview}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+\vspace{-2em}
+
+\begin{abstract}
+The Heterogeneous Radial Basis Function (HRBF) architecture synthesizes Radial Basis Function (RBF) networks, Extreme Learning Machines (ELMs), and Random Forest mechanics into a two-stage, backpropagation-free learning paradigm. An unsupervised bank of $M$ distinct clustering algorithms constructs a multi-geometry, data-dependent nonlinear feature map $\Phi$, which is consumed by a bagged random-subspace ensemble of analytically solved Ridge readouts. Under additive score aggregation, the entire readout ensemble collapses exactly into a single linear operator $W_{\mathrm{eff}}$ with $O(Ck)$ inference cost independent of ensemble size $T$. We establish that this collapsed estimator is not equivalent to isotropic global Ridge regression: under fixed-row random feature subsampling, it solves a covariance-adaptive, block-structured generalized Ridge problem with positive semidefinite implicit regularization $\Lambda_{\mathrm{implicit}} \succeq 0$. We further derive closed-form spectral penalties under equicorrelation, characterize the simplex singularity of competitive clustering blocks, prove that independent stratified block sampling eliminates off-diagonal implicit cross-regularization through second order ($O(\epsilon^3)$), and provide a bootstrap covariance decomposition alongside an ambient-dimension-free generalization bound.
+\end{abstract}
+
+\section{Formal Problem Setup and Heterogeneous Representation Layer}
+
+Let $\mathcal{D} = \{(x_i, y_i)\}_{i=1}^{n}$ denote a supervised dataset with inputs $x_i \in \mathbb{R}^d$ (stacked row-wise in $X \in \mathbb{R}^{n \times d}$) and targets $y_i \in \mathbb{R}^k$ (stacked row-wise in $Y \in \mathbb{R}^{n \times k}$, representing $k$-dimensional regression targets or one-hot encoded class indicators for $k$-class classification).
+
+The HRBF architecture decouples learning into two stages: (1) a bank of $M$ independent unsupervised learners constructing a multi-geometry nonlinear feature map, and (2) an analytically fitted, bagged random-subspace ensemble of linear readouts. There is no backpropagation, no joint non-convex supervised optimization, and no sequential dependency across ensemble members.
+
+\subsection{Unsupervised Prototype-Based Basis Families}
+
+Consider a collection of $M$ distinct unsupervised learners fitted independently on $X$, where learner $m \in \{1, \dots, M\}$ defines a continuous transformation $\phi_m : \mathbb{R}^d \to \mathbb{R}^{c_m}$. Keeping the unsupervised learners decoupled---rather than co-optimizing a single coupled objective---prevents centroids from compromising toward a shared partition, avoids balancing incommensurable objective scales, and preserves modular parallelism.
+
+In the canonical four-learner instantiation ($M = 4$), each clustering family imposes a distinct inductive bias on the same dataset while exposing bounded, prototype-based basis responses, summarized in Table~\ref{tab:learners}.
+
+\begin{table}[htbp]
+\centering
+\caption{Canonical unsupervised learners in HRBF, their prototype-based basis functions, normalization geometry, and inductive bias.}
+\label{tab:learners}
+\small
+\renewcommand{\arraystretch}{1.4}
+\begin{tabularx}{\textwidth}{@{}l >{\raggedright\arraybackslash}p{4.3cm} L L@{}}
+\toprule
+\textbf{Learner ($m$)} & \textbf{Basis Function $\phi_{m,j}(x)$} & \textbf{Metric \& Normalization} & \textbf{Inductive Bias} \\
+\midrule
+Fuzzy C-Means (FCM) &
+$\dfrac{d_j(x)^{-2/(q-1)}}{\sum_{\ell=1}^{c_m} d_\ell(x)^{-2/(q-1)}}$ &
+Euclidean/Mahalanobis; partition of unity ($\sum_j \phi_{m,j} = 1$) &
+Soft overlapping partitions \\
+Possibilistic C-Means (PCM) &
+$\dfrac{1}{1 + \left(d_j^2(x)/\eta_j\right)^{1/(q-1)}}$ &
+Adaptive per-cluster scale $\eta_j > 0$; unconstrained ($\phi_{m,j} \in (0,1]$) &
+Absolute typicality \& outlier attenuation \\
+Gaussian Mixture Model (GMM) &
+$\dfrac{\pi_j \mathcal{N}(x;\mu_j,\Sigma_j)}{\sum_{\ell=1}^{c_m} \pi_\ell \mathcal{N}(x;\mu_\ell,\Sigma_\ell)}$ &
+Covariance-weighted Mahalanobis + priors $\pi_j$; Bayes normalized &
+Ellipsoidal densities \& unequal cluster mass \\
+Subspace K-Means (SKM) &
+$\exp\!\left(-\gamma_j \sum_{r=1}^{d} w_{jr}^{\nu}(x_r - \mu_{jr})^2\right)$ &
+Learned per-cluster feature weights $w_{jr}$; unnormalized (or softmax) &
+Locally relevant subspaces \& noise suppression \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Here $q > 1$ denotes the fuzzifier, $d_j(x) = \|x - v_j\|_2$ denotes prototype distance, and $\nu \ge 1$ is the feature-weight exponent. When SKM applies row-wise softmax normalization over its negative weighted distances, it maps onto the probability simplex like FCM and GMM; retaining unnormalized Gaussian affinities preserves absolute proximity magnitude like PCM.
+
+Unlike conventional Gaussian RBF networks---which vary only centers, isotropic bandwidths, or covariances---HRBF introduces diversity across distance metrics, membership semantics, normalization mechanisms, local feature relevance, and tail decay profiles, while exposing a uniform numerical interface to the supervised layer.
+
+\subsection{Per-Block Standardization and Interface Alignment}
+
+Raw representations across heterogeneous learners reside on incompatible statistical scales: simplex-constrained blocks (FCM, GMM) satisfy $\sum_j \phi_{m,j}(x) = 1$ and exhibit negative intra-block correlations, whereas unconstrained blocks (PCM, unnormalized SKM) vary in variance and tail decay. Applying a shared $L_2$ penalty directly to unstandardized concatenated blocks allows high-variance blocks to dominate the readout.
+
+Each block $H^{(m)} = [\phi_m(x_1), \dots, \phi_m(x_n)]^\top \in \mathbb{R}^{n \times c_m}$ is therefore standardized independently using training-set column means $\mu^{(m)} \in \mathbb{R}^{c_m}$ and standard deviations $\sigma^{(m)} \in \mathbb{R}^{c_m}$ with a numerical variance floor $\tau > 0$ (guarding against degenerate or coincident prototypes):
+\begin{equation}
+\tilde{\phi}_m(x) = \diag\!\left(\sigma^{(m)} + \tau\mathbf{1}\right)^{-1}\!\left(\phi_m(x) - \mu^{(m)}\right).
+\end{equation}
+
+Alignment occurs solely at the representation interface; no label correspondence or centroid matching across clustering algorithms is required. For a single observation $x \in \mathbb{R}^d$, the unified feature map is the vertical concatenation:
+\begin{equation}
+\Phi(x) = \begin{bmatrix} \tilde{\phi}_1(x) \\ \vdots \\ \tilde{\phi}_M(x) \end{bmatrix} \in \mathbb{R}^{C}, \qquad C = \sum_{m=1}^{M} c_m,
+\end{equation}
+and for the full dataset, the hidden design matrix is the horizontal concatenation:
+\begin{equation}
+H = \begin{bmatrix} \tilde{H}^{(1)} & \tilde{H}^{(2)} & \cdots & \tilde{H}^{(M)} \end{bmatrix} \in \mathbb{R}^{n \times C}.
+\end{equation}
+
+Depending on the ambient input dimension $d$, $\Phi$ serves two complementary geometric roles:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Low-dimensional regimes ($C > d$):} $\Phi$ operates as a multi-lens nonlinear feature expansion (as in classical RBF networks and ELMs).
+    \item \textbf{High-Dimensional, Low Sample Size (HDLSS) regimes ($C \ll d$):} $\Phi$ operates as a structured, geometry-preserving dimensionality compression in which subspace-aware blocks counter Euclidean distance concentration.
+\end{itemize}
+
+\section{Ensemble Readout Formulation and Exact Linear Collapse}
+
+\subsection{Bagged Random-Subspace Ridge Readouts}
+
+Rather than fitting a single global linear model on $H$, HRBF trains an ensemble of $T$ independent regularized linear readouts. Each ensemble member $t \in \{1, \dots, T\}$ draws:
+\begin{enumerate}[leftmargin=1.5em]
+    \item A bootstrap row sample $B_t$ of size $n$ (sampled with replacement from $\{1, \dots, n\}$).
+    \item A feature subset $S_t \subseteq \{1, \dots, C\}$ of cardinality $s_t = |S_t|$ (sampled without replacement), encoded by the binary selection matrix $P_t \in \{0,1\}^{C \times s_t}$ whose columns are distinct standard basis vectors satisfying $H_{:, S_t} = H P_t$ and $\Phi_{S_t}(x) = P_t^\top \Phi(x)$.
+\end{enumerate}
+
+Each member solves the strictly convex normalized Ridge objective:
+\begin{equation}
+\min_{W_t \in \mathbb{R}^{s_t \times k},\; b_t \in \mathbb{R}^k} \; \frac{1}{n}\left\| Y_{B_t} - H_{B_t, S_t} W_t - \mathbf{1} b_t^\top \right\|_F^2 + \lambda_t \|W_t\|_F^2, \qquad \lambda_t > 0.
+\end{equation}
+Multiplying by $n$ recovers the unnormalized form with penalty $n\lambda_t$. Because the intercept $b_t$ is unpenalized, setting $\nabla_{b_t} = 0$ yields the exact centering decomposition:
+\begin{equation}
+b_t = \bar{y}_{B_t} - W_t^\top \bar{h}_{B_t, S_t},
+\end{equation}
+where $\bar{h}_{B_t, S_t} = \frac{1}{n} H_{B_t, S_t}^\top \mathbf{1}$ and $\bar{y}_{B_t} = \frac{1}{n} Y_{B_t}^\top \mathbf{1}$. Defining centered matrices $\bar{H}_t = H_{B_t, S_t} - \mathbf{1}\bar{h}_{B_t, S_t}^\top$ and $\bar{Y}_t = Y_{B_t} - \mathbf{1}\bar{y}_{B_t}^\top$, the unique closed-form optimum is:
+\begin{equation}
+W_t = \left(\frac{1}{n}\bar{H}_t^\top \bar{H}_t + \lambda_t I_{s_t}\right)^{-1} \left(\frac{1}{n}\bar{H}_t^\top \bar{Y}_t\right),
+\end{equation}
+or via the dual Woodbury identity $\frac{1}{n}\bar{H}_t^\top \left(\frac{1}{n}\bar{H}_t \bar{H}_t^\top + \lambda_t I_n\right)^{-1} \bar{Y}_t$ whenever $s_t > n$.
+
+\subsection{Feature Sampling Policies}
+
+Three column-sampling strategies govern how ensemble members integrate heterogeneous representations:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Uniform Feature Sampling:} Sample $S_t$ uniformly without replacement from $\{1, \dots, C\}$. Simple, though smaller blocks ($c_m \ll C$) risk under-representation, and a fixed global budget induces negative selection correlation across blocks.
+    \item \textbf{Stratified Feature Sampling:} Sample $S_{t,m} \subseteq \{1, \dots, c_m\}$ independently within each learner block and set $S_t = \bigcup_{m=1}^{M} S_{t,m}$. Guarantees every readout integrates all $M$ geometric lenses and confers exact cross-block statistical independence (analyzed in Section~\ref{sec:perturbation}).
+    \item \textbf{Representation-Level Block Dropout:} Draw a binary inclusion mask $z_{t,m} \sim \mathrm{Bernoulli}(p_m)$ per learner block (conditioned on $\sum_m z_{t,m} \ge 1$) to randomly exclude entire clustering modalities from member $t$, optionally combined with intra-block subsampling. This prevents a single dominant representation from masking complementary learners during training.
+\end{itemize}
+
+\subsection{Exact Post-Training Readout Collapse}
+
+For regression---and for classification using additive score averaging followed by $\argmax$ (or post-hoc probability calibration)---the ensemble predictor is:
+\begin{equation}
+\hat{f}(x) = \frac{1}{T} \sum_{t=1}^{T} \left( W_t^\top \Phi_{S_t}(x) + b_t \right) = \frac{1}{T} \sum_{t=1}^{T} \left( W_t^\top P_t^\top \Phi(x) + b_t \right).
+\end{equation}
+By linearity, defining the collapsed effective weight matrix and mean intercept:
+\begin{equation}
+W_{\mathrm{eff}} = \frac{1}{T} \sum_{t=1}^{T} P_t W_t \in \mathbb{R}^{C \times k}, \qquad \bar{b} = \frac{1}{T} \sum_{t=1}^{T} b_t \in \mathbb{R}^{k},
+\end{equation}
+the entire readout ensemble collapses exactly into a single linear operator:
+\begin{equation}
+\boxed{\hat{f}(x) = W_{\mathrm{eff}}^\top \Phi(x) + \bar{b}, \qquad \hat{Y} = H W_{\mathrm{eff}} + \mathbf{1}\bar{b}^\top.}
+\end{equation}
+
+\begin{table}[htbp]
+\centering
+\caption{Practical properties of HRBF under exact post-training readout collapse.}
+\label{tab:collapse_props}
+\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+\textbf{Property} & \textbf{HRBF (Collapsed Additive Mode)} \\
+\midrule
+Training & Embarrassingly parallel ensemble of $T$ closed-form solves \\
+Inference & Single matrix multiplication after feature extraction \\
+Readout inference cost & $O(Ck)$ per sample --- strictly independent of forest size $T$ \\
+Readout deployment storage & $O(Ck)$ for $k$ outputs --- strictly independent of $T$ \\
+Parameter inspection & Direct block-level and prototype-level weight inspection via $W_{\mathrm{eff}}$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{remark}[Boundary of Exact Collapse]
+Collapse holds strictly for additive score aggregation. If classification instead uses hard majority voting $\hat{y}(x) = \mode_t\{\argmax_j (W_t^\top \Phi_{S_t}(x) + b_t)_j\}$ or averages nonlinearly transformed per-member probabilities (e.g., per-tree softmax), the ensemble does not collapse into a single matrix multiplication. Crucially, even when exact collapse applies, $W_{\mathrm{eff}}$ is \emph{not} algebraically equivalent to a single global Ridge estimator on $H$, as established in Section~\ref{sec:implicit_reg}.
+\end{remark}
+
+\subsection{Architectural Variants}
+
+Table~\ref{tab:variants} summarizes three architectural variants trading off unsupervised representation diversity against computational cost and collapse compatibility.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of HRBF architectural variants.}
+\label{tab:variants}
+\small
+\begin{tabularx}{\textwidth}{@{}l L L l L@{}}
+\toprule
+\textbf{Variant} & \textbf{Unsupervised Stage} & \textbf{Readout Stage} & \textbf{Cost} & \textbf{Exact Collapse?} \\
+\midrule
+HRBF-Shared & Each of $M$ clusterers fit once globally on $X$ & $T$ bagged random-subspace Ridge readouts on fixed $H$ & Low & \textbf{Yes} --- $O(Ck)$, independent of $T$ \\
+HRBF-Multi & $R$ independent restarts per clusterer concatenated into $H \in \mathbb{R}^{n \times RC}$ & $T$ bagged random-subspace Ridge readouts on expanded $H$ & Moderate & \textbf{Yes} --- $O(RCk)$, independent of $T$ \\
+HRBF-Independent & Full bank of $M$ clusterers re-fit per bootstrap sample $B_t$, yielding $\Phi^{(t)}(x)$ & Independent Ridge readout per $B_t$ (with optional $S_t$) & High ($O(T)$ fits) & \textbf{No} --- prototypes vary with $t$, inference scales as $O(T)$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Theoretical Analysis}
+
+The theoretical foundation of HRBF rests on four pillars: (1) direct-sum kernel expressivity and Lipschitz stability of $\Phi$, (2) exact generalized Ridge equivalence and positive-semidefinite implicit regularization under random feature subsampling, (3) geometry-dependent within-block and cross-block regularization theory tailored to heterogeneous clustering blocks, and (4) bootstrap covariance decomposition alongside ambient-dimension-free generalization bounds.
+
+\subsection{Direct-Sum RKHS Expressivity and Lipschitz Stability}
+
+\begin{proposition}[Direct-Sum RKHS Expressivity]
+Each standardized unsupervised map $\tilde{\phi}_m : \mathbb{R}^d \to \mathbb{R}^{c_m}$ induces a finite-dimensional positive semi-definite (PSD) kernel $K_m(x, x') = \langle \tilde{\phi}_m(x), \tilde{\phi}_m(x') \rangle$ with associated Reproducing Kernel Hilbert Space (RKHS) $\mathcal{H}_m$. The concatenated HRBF map $\Phi(x)$ induces the additive composite kernel
+\begin{equation}
+K_{\mathrm{HRBF}}(x, x') = \langle \Phi(x), \Phi(x') \rangle = \sum_{m=1}^{M} K_m(x, x'),
+\end{equation}
+which is strictly PSD and defines the direct-sum RKHS $\mathcal{H}_{\mathrm{HRBF}} = \bigoplus_{m=1}^{M} \mathcal{H}_m$. Consequently, $\mathcal{H}_m \subseteq \mathcal{H}_{\mathrm{HRBF}}$ for all $m \in \{1, \dots, M\}$, so the hypothesis class of HRBF is strictly at least as expressive as any individual homogeneous prototype model.
+\end{proposition}
+
+\begin{proposition}[Boundedness and Lipschitz Stability]
+Assume every fitted learner satisfies standard non-degeneracy conditions: finite prototypes, strictly positive scale parameters ($\eta_j \ge \eta_{\min} > 0$ in PCM; $\gamma_j > 0$ in SKM), regularized positive-definite covariances ($\Sigma_j \succeq \epsilon_{\mathrm{cov}} I_d$ in GMM), and smoothed distances $d_j^2(x) + \delta$ ($\delta > 0$) in FCM when $q \le 2$. Then every coordinate $\phi_{m,j}(x) \in [0, 1]$ is continuously differentiable on $\mathbb{R}^d$. Consequently, $\Phi(x)$ is globally bounded ($\|\Phi(x)\|_2 \le R < \infty$) and $L$-Lipschitz on any compact domain $\mathcal{X} \subset \mathbb{R}^d$:
+\begin{equation}
+\|\Phi(x) - \Phi(x')\|_2 \le L \|x - x'\|_2, \qquad L \le \sqrt{\sum_{m=1}^{M} \frac{L_m^2}{\sigma_{\min, m}^2}},
+\end{equation}
+where $L_m$ is the Lipschitz constant of block $m$ and $\sigma_{\min, m} = \min_j (\sigma_j^{(m)} + \tau)$. For the collapsed predictor, $\|\hat{f}(x) - \hat{f}(x')\|_2 \le \|W_{\mathrm{eff}}\|_2 \, L \, \|x - x'\|_2$.
+\end{proposition}
+
+\subsection{Exact Implicit Regularization Under Random Feature Subsampling}
+\label{sec:implicit_reg}
+
+To isolate the regularization mechanism of random feature subsampling over correlated heterogeneous features, first hold the observations fixed (excluding row bootstrapping; Section~\ref{sec:bootstrap} restores it). Consider a scalar target $y \in \mathbb{R}^n$ (multi-output $Y \in \mathbb{R}^{n \times k}$ applies column-wise identically), assume features and targets are centered so intercepts vanish, and set $\lambda_t = \lambda > 0$. Define the empirical feature covariance matrix and feature-target cross-covariance vector:
+\begin{equation}
+\Sigma = \frac{1}{n} H^\top H = \begin{bmatrix} \Sigma_{11} & \Sigma_{12} & \cdots & \Sigma_{1M} \\ \Sigma_{21} & \Sigma_{22} & \cdots & \Sigma_{2M} \\ \vdots & \vdots & \ddots & \vdots \\ \Sigma_{M1} & \Sigma_{M2} & \cdots & \Sigma_{MM} \end{bmatrix} \in \mathbb{R}^{C \times C}, \qquad r = \frac{1}{n} H^\top y \in \mathbb{R}^C,
+\end{equation}
+where $\Sigma_{ij} = \frac{1}{n} \tilde{H}^{(i)\top} \tilde{H}^{(j)}$ separates \emph{intra-block correlations} ($i = j$) from \emph{inter-block correlations} ($i \neq j$). Ordinary global Ridge regression solves $w_{\mathrm{ridge}} = (\Sigma + \lambda I)^{-1} r$.
+
+For a random feature selection matrix $P_t \in \{0,1\}^{C \times s_t}$, the embedded readout weight vector in $\mathbb{R}^C$ is:
+\begin{equation}
+w_t = P_t \left( P_t^\top \Sigma P_t + \lambda I_{s_t} \right)^{-1} P_t^\top r.
+\end{equation}
+As $T \to \infty$ under i.i.d.\ draws of $P$ from a sampling distribution $\mathcal{P}$, the collapsed ensemble estimator converges almost surely to:
+\begin{equation}
+\bar{w}_\infty = A r, \qquad A = \mathbb{E}_P\!\left[ P \left( P^\top \Sigma P + \lambda I \right)^{-1} P^\top \right].
+\end{equation}
+
+\begin{theorem}[Generalized Ridge Equivalence and PSD Implicit Regularization]
+Let $\Sigma \succeq 0$, $\lambda > 0$, and assume every feature $j \in \{1, \dots, C\}$ has strictly positive inclusion probability $p_j = \Pr(j \in S) > 0$. Then $A \succ 0$, and the infinite-ensemble predictor is the exact unique minimizer of the generalized Ridge objective:
+\begin{equation}
+\bar{w}_\infty = (\Sigma + \Lambda_{\mathrm{eff}})^{-1} r = \argmin_{w \in \mathbb{R}^C} \left\{ \frac{1}{n}\|y - Hw\|_2^2 + \lambda \|w\|_2^2 + w^\top \Lambda_{\mathrm{implicit}} w \right\},
+\end{equation}
+where
+\begin{equation}
+\boxed{\Lambda_{\mathrm{eff}} = A^{-1} - \Sigma, \qquad \Lambda_{\mathrm{implicit}} = \Lambda_{\mathrm{eff}} - \lambda I \succeq 0.}
+\end{equation}
+Moreover, if $p_j < 1$ for every feature $j$, the implicit regularization is strictly positive definite: $\Lambda_{\mathrm{implicit}} \succ 0$. The same PSD guarantee holds for any finite ensemble $\bar{w}_T$ whose union of selected features covers $\{1, \dots, C\}$, replacing $\mathbb{E}_P[\cdot]$ with the empirical average $\frac{1}{T}\sum_{t=1}^T(\cdot)$.
+\end{theorem}
+
+\begin{proof}
+Define $G = \Sigma + \lambda I \succ 0$, which admits a unique symmetric positive definite (SPD) square root $G^{1/2}$. First, verify $A \succ 0$: since $P^\top G P \preceq (\|\Sigma\|_2 + \lambda) I$, for any nonzero $v \in \mathbb{R}^C$,
+\[
+v^\top A v \ge (\|\Sigma\|_2 + \lambda)^{-1} \, \mathbb{E}_P\!\left[\|P^\top v\|_2^2\right] = (\|\Sigma\|_2 + \lambda)^{-1} \sum_{j=1}^{C} p_j v_j^2 > 0.
+\]
+Next, write $P(P^\top G P)^{-1} P^\top = G^{-1/2} Q_P G^{-1/2}$, where
+\[
+Q_P = G^{1/2} P (P^\top G P)^{-1} P^\top G^{1/2}.
+\]
+Direct multiplication confirms $Q_P^\top = Q_P$ and $Q_P^2 = Q_P$, so $Q_P$ is an orthogonal projection matrix satisfying $0 \preceq Q_P \preceq I$. Taking expectations gives $0 \preceq \mathbb{E}_P[Q_P] \preceq I$, hence $A = G^{-1/2} \mathbb{E}_P[Q_P] G^{-1/2} \preceq G^{-1}$. Because $A \succ 0$ and matrix inversion reverses the Loewner order on the SPD cone, $A^{-1} \succeq G = \Sigma + \lambda I$, yielding $\Lambda_{\mathrm{implicit}} = A^{-1} - \Sigma - \lambda I \succeq 0$. For strictness, $v^\top(I - \mathbb{E}_P[Q_P])v = \mathbb{E}_P[\|(I - Q_P)v\|_2^2] = 0$ requires $v \in \range(G^{1/2} P)$ almost surely---equivalently $\supp(G^{-1/2} v) \subseteq S$ almost surely---which is impossible for any nonzero $v$ when $p_j < 1$ for all $j$. Thus $\mathbb{E}_P[Q_P] \prec I$, implying $A^{-1} \succ G$ and $\Lambda_{\mathrm{implicit}} \succ 0$.
+\end{proof}
+
+Theorem~1 holds with no assumptions on feature orthogonality, Gaussianity, independence, or the ratio $C/n$. The induced penalty $\Lambda_{\mathrm{implicit}}$ is independent of the target $y$, depends jointly on the representation covariance $\Sigma$, the explicit ridge $\lambda$, and the sampling law $\mathcal{P}$, and is in general anisotropic and non-diagonal.
+
+\subsection{Block-Structured Geometry and Simplex Singularity}
+
+To analyze how different clustering geometries shape $\Lambda_{\mathrm{eff}}$, consider first the tractable baseline of uncorrelated blocks ($\Sigma = \blockdiag(\Sigma_1, \dots, \Sigma_M)$) with block-aligned selection $P = \blockdiag(P_1, \dots, P_M)$. Then $A = \blockdiag(A_1, \dots, A_M)$ with $A_m = \mathbb{E}[P_m(P_m^\top \Sigma_m P_m + \lambda I)^{-1} P_m^\top]$, and
+\begin{equation}
+\Lambda_{\mathrm{eff}} = \blockdiag\!\left(A_1^{-1} - \Sigma_1, \dots, A_M^{-1} - \Sigma_M\right).
+\end{equation}
+Each clustering methodology receives its own matrix-valued regularizer even under a uniform scalar penalty $\lambda$.
+
+\paragraph{Entire-Block Dropout (Warm-Up Identity and Caveat).}
+If ensemble members select entire blocks via $z_m \sim \mathrm{Bernoulli}(p_m)$, then under block-diagonal $\Sigma$, $A_m = p_m(\Sigma_m + \lambda I)^{-1}$, yielding:
+\begin{equation}
+\Lambda_{\mathrm{eff}, m} = \frac{1 - p_m}{p_m} \Sigma_m + \frac{\lambda}{p_m} I \implies \mathcal{R}_m(w_m) = \frac{1 - p_m}{n p_m} \|\tilde{H}^{(m)} w_m\|_2^2 + \frac{\lambda}{p_m} \|w_m\|_2^2.
+\end{equation}
+This exposes two penalties---on coefficient norm and on block prediction norm---but warrants a careful qualification: when blocks are strictly uncorrelated, $\bar{w}_{\infty, m} = p_m(\Sigma_m + \lambda I)^{-1} r_m = p_m w_{\mathrm{ridge}, m}$, meaning pure block dropout merely scales block $m$'s ordinary Ridge weights by $p_m$ (introducing pure global attenuation if all $p_m$ are equal). The non-trivial regularizing effect of block dropout therefore arises either from unequal view probabilities $p_m$ or from breaking co-adaptation across \emph{correlated} blocks (Section~\ref{sec:perturbation}).
+
+\paragraph{Intra-Block Correlated Subsampling (Equicorrelation Spectral Analysis).}
+Now consider intra-block uniform sampling of $s$ out of $c$ standardized features within a single block having equicorrelation covariance $\Sigma_m = (1 - \rho) I_c + \rho \mathbf{1}\mathbf{1}^\top$, where $-\frac{1}{c-1} \le \rho \le 1$. Negative $\rho$ is particularly relevant because competitive cluster memberships (FCM, GMM) are negatively correlated. Let $a = 1 - \rho + \lambda$, and define the marginal and pairwise feature inclusion probabilities $p_1 = \frac{s}{c}$ and $p_2 = \frac{s(s - 1)}{c(c - 1)}$.
+
+Applying Sherman--Morrison to $(P^\top \Sigma_m P + \lambda I_s)^{-1} = (a I_s + \rho \mathbf{1}_s \mathbf{1}_s^\top)^{-1}$ and using $\mathbb{E}[P P^\top] = p_1 I_c$ and $\mathbb{E}[P \mathbf{1}_s \mathbf{1}_s^\top P^\top] = (p_1 - p_2) I_c + p_2 \mathbf{1}_c \mathbf{1}_c^\top$ yields $A_m = \alpha I_c + \beta \mathbf{1}_c \mathbf{1}_c^\top$, where:
+\begin{equation}
+\alpha = \frac{p_1}{a} - \frac{\rho (p_1 - p_2)}{a(a + \rho s)}, \qquad \beta = -\frac{\rho p_2}{a(a + \rho s)}.
+\end{equation}
+Inverting $A_m$ via Sherman--Morrison and decomposing into the common-mode projector $Q_\parallel = \frac{1}{c}\mathbf{1}\mathbf{1}^\top$ (eigenvalue $1 + (c-1)\rho$) and the $(c-1)$-dimensional contrast projector $Q_\perp = I_c - Q_\parallel$ (eigenvalue $1 - \rho$) gives $\Lambda_{\mathrm{eff}, m} = \lambda_\parallel Q_\parallel + \lambda_\perp Q_\perp$, with exact closed-form spectral penalties:
+\begin{equation}
+\boxed{\lambda_\parallel = \frac{1 - \rho + \lambda}{p_1} - (1 - \rho), \qquad \lambda_\perp = \frac{a}{p_1} \cdot \frac{a + \rho s}{a + \rho s - \rho \frac{c - s}{c - 1}} - (1 - \rho).}
+\end{equation}
+
+Even when every feature has identical inclusion probability $p_1$, random subsampling regularizes common and contrast directions differently ($\lambda_\parallel \neq \lambda_\perp$ whenever $\rho \neq 0$), behavior that scalar Ridge cannot reproduce when both eigenspaces are active. When $\rho = 0$, both reduce to the orthogonal-feature identity $\lambda_{\mathrm{eff}} = (\lambda + 1 - p_1)/p_1$. Table~\ref{tab:equicorr} illustrates this spectral divergence numerically.
+
+\begin{table}[htbp]
+\centering
+\caption{Effective common-direction ($\lambda_\parallel$) and contrast-direction ($\lambda_\perp$) penalties under equicorrelation for $c = 20$, $s = 10$ ($p_1 = 0.5$), and $\lambda = 0.1$.}
+\label{tab:equicorr}
+\small
+\begin{tabular}{@{}ccc@{}}
+\toprule
+\textbf{Correlation $\rho$} & \textbf{Common-Direction Penalty $\lambda_\parallel$} & \textbf{Contrast-Direction Penalty $\lambda_\perp$} \\
+\midrule
+$-0.05$ & $1.250$ & $1.161$ \\
+$\phantom{-}0.00$ & $1.200$ & $1.200$ \\
+$\phantom{-}0.20$ & $1.000$ & $1.068$ \\
+$\phantom{-}0.50$ & $0.700$ & $0.759$ \\
+$\phantom{-}0.80$ & $0.400$ & $0.432$ \\
+$\phantom{-}0.95$ & $0.250$ & $0.266$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Simplex Singularity of Competitive Clustering Blocks.}
+Simplex-constrained representations (FCM memberships, GMM posteriors, and softmax-normalized SKM) satisfy $\sum_{j=1}^{c_m} \phi_{m,j}(x) = 1$ identically. After centering and standardization with floor $\tau \ge 0$:
+\begin{equation}
+\sum_{j=1}^{c_m} \left(\sigma_j^{(m)} + \tau\right) \tilde{\phi}_{m,j}(x) = \sum_{j=1}^{c_m} \left(\phi_{m,j}(x) - \mu_j^{(m)}\right) = 0 \implies \boxed{\Sigma_m \left(\sigma^{(m)} + \tau\mathbf{1}\right) = 0.}
+\end{equation}
+Hence $\Sigma_m$ is necessarily singular---even when a positive standardization floor $\tau > 0$ is applied. In the perfectly exchangeable balanced limit ($\rho = -\frac{1}{c_m - 1}$), the common direction has zero variance and all predictive information resides in the contrast subspace, where a single scalar ridge penalty can mimic within-block subsampling. In real HRBF deployments, however, anisotropy arises both from non-exchangeable cluster sizes within simplex blocks and from combining singular competitive blocks (FCM, GMM) with full-rank unconstrained blocks (PCM, unnormalized SKM).
+
+\subsection{Inter-Block Perturbation Theory and Sampling Design}
+\label{sec:perturbation}
+
+Now relax block independence by decomposing the full covariance as $\Sigma = B + \epsilon E$, where $B = \blockdiag(\Sigma_{11}, \dots, \Sigma_{MM})$ contains intra-block covariances, $E$ contains off-diagonal inter-block covariances ($E_{ii} = 0$, $E_{ij} = \Sigma_{ij}$ for $i \neq j$), and $\epsilon \ge 0$ controls inter-block coupling strength. Define $R_P = P(P^\top B P + \lambda I)^{-1} P^\top$ and assume the Neumann-series convergence condition $\epsilon \|(B + \lambda I)^{-1/2} E (B + \lambda I)^{-1/2}\|_2 < 1$ (sufficiently, $\epsilon \|E\|_2 < \lambda$). Expanding $A(\epsilon) = \mathbb{E}_P[P(P^\top(B + \epsilon E)P + \lambda I)^{-1} P^\top]$ yields $A(\epsilon) = A_0 - \epsilon A_1 + \epsilon^2 A_2 + O(\epsilon^3)$, where $A_0 = \mathbb{E}_P[R_P]$, $A_1 = \mathbb{E}_P[R_P E R_P]$, and $A_2 = \mathbb{E}_P[R_P E R_P E R_P]$. Inverting term-by-term gives:
+\begin{equation}
+\Lambda_{\mathrm{eff}}(\epsilon) = \underbrace{(A_0^{-1} - B)}_{\text{Within-block}} + \epsilon \underbrace{\left(A_0^{-1} A_1 A_0^{-1} - E\right)}_{\text{First-order cross-block}} + \epsilon^2 \underbrace{A_0^{-1}\left(A_1 A_0^{-1} A_1 - A_2\right)A_0^{-1}}_{\text{Second-order correction}} + O(\epsilon^3).
+\end{equation}
+
+\begin{theorem}[Cross-Block Cancellation Under Independent Stratified Sampling]
+Assume feature selection matrices $P_1, \dots, P_M$ are mutually independent across blocks (allowing arbitrary dependence within each block), and $\epsilon \|(B + \lambda I)^{-1/2} E (B + \lambda I)^{-1/2}\|_2 < 1$. Then:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Off-diagonal blocks ($i \neq j$) vanish through second order:}
+    \begin{equation}
+    \boxed{\left(\Lambda_{\mathrm{eff}}(\epsilon)\right)_{ij} = O(\epsilon^3) \qquad (i \neq j).}
+    \end{equation}
+    \item \textbf{Diagonal blocks ($i = j$) experience a negative-semidefinite second-order reduction:}
+    \begin{equation}
+    \boxed{\left(\Lambda_{\mathrm{eff}}(\epsilon)\right)_{ii} = \Lambda_{\mathrm{eff}, i}(0) - \epsilon^2 A_{0,i}^{-1} \, \mathbb{E}\!\left[(R_i - A_{0,i}) M_i (R_i - A_{0,i})\right] A_{0,i}^{-1} + O(\epsilon^3),}
+    \end{equation}
+    where $M_i = \sum_{k \neq i} E_{ik} A_{0,k} E_{ki} \succeq 0$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Under block-aligned selection, $R_P = \blockdiag(R_1, \dots, R_M)$ with mutually independent blocks $R_1, \dots, R_M$ and $A_{0,m} = \mathbb{E}[R_m] \succ 0$. For $i \neq j$, independence gives $(A_1)_{ij} = \mathbb{E}[R_i E_{ij} R_j] = A_{0,i} E_{ij} A_{0,j}$ (and $(A_1)_{ii} = 0$ since $E_{ii} = 0$). Hence $A_1 = A_0 E A_0$, so the entire $O(\epsilon)$ term $A_0^{-1} A_1 A_0^{-1} - E = 0$ vanishes identically. At second order, $(A_2)_{ij} = \sum_{k=1}^M \mathbb{E}[R_i E_{ik} R_k E_{kj} R_j]$. For $i \neq j$, because $E_{ii} = E_{jj} = 0$, every nonzero summand involves three distinct indices $(i, k, j)$; mutual independence factors the expectation into $(A_0 E A_0 E A_0)_{ij} = (A_1 A_0^{-1} A_1)_{ij}$, cancelling the off-diagonal $O(\epsilon^2)$ block identically. For $i = j$, $(A_2)_{ii} = \sum_{k \neq i} \mathbb{E}[R_i E_{ik} R_k E_{ki} R_i] = \mathbb{E}[R_i M_i R_i]$, whereas $(A_1 A_0^{-1} A_1)_{ii} = A_{0,i} M_i A_{0,i}$. Subtracting gives $(A_1 A_0^{-1} A_1 - A_2)_{ii} = -\mathbb{E}[(R_i - A_{0,i}) M_i (R_i - A_{0,i})] \preceq 0$, since $M_i \succeq 0$ and $R_i - A_{0,i}$ is symmetric.
+\end{proof}
+
+Geometrically, when views $i$ and $k$ are correlated ($\epsilon > 0$), dropping features from view $i$ is partially compensated by correlated features in view $k$, softening view $i$'s implicit diagonal shrinkage at $O(\epsilon^2)$ while preserving exact cross-block de-correlation in the normal equations up to $O(\epsilon^3)$. This mathematically distinguishes \emph{stratified sampling} (fixed independent per-block quotas, which satisfies Theorem~2) from \emph{global uniform sampling} (fixed total budget across all $C$ features, which induces negative cross-block selection correlation).
+
+\paragraph{Dependent Block Sampling as Regularizer Design.}
+When entire blocks are sampled with dependent binary indicators $z_i \in \{0, 1\}$, letting $p_i = \Pr(z_i = 1)$ and $p_{ij} = \Pr(z_i = 1, z_j = 1)$, the first-order off-diagonal regularization term becomes:
+\begin{equation}
+\boxed{\left(\Lambda_{\mathrm{eff}}(\epsilon)\right)_{ij} = \epsilon \left(\frac{p_{ij}}{p_i p_j} - 1\right)\Sigma_{ij} + O(\epsilon^2) = \epsilon \, \frac{\Cov(z_i, z_j)}{p_i p_j} \, \Sigma_{ij} + O(\epsilon^2).}
+\end{equation}
+As summarized in Table~\ref{tab:dep_sampling}, the joint sampling distribution directly programs the cross-block regularizer. Under mutually exclusive sampling ($p_{ij} = 0$), $A = \blockdiag(p_1 G_1^{-1}, \dots, p_M G_M^{-1})$ holds without perturbation approximation, making $(\Lambda_{\mathrm{eff}})_{ij} = -\Sigma_{ij}$ exact for all $\epsilon$.
+
+\begin{table}[htbp]
+\centering
+\caption{Effect of block-sampling dependency on off-diagonal implicit regularization.}
+\label{tab:dep_sampling}
+\small
+\begin{tabularx}{\textwidth}{@{}l L L@{}}
+\toprule
+\textbf{Sampling Dependency} & \textbf{Off-Diagonal Penalty $(\Lambda_{\mathrm{eff}})_{ij}$} & \textbf{Effect on Cross-Block Redundancy} \\
+\midrule
+Independent ($\Cov = 0$) & $0$ (and $O(\epsilon^3)$ by Theorem~2) & Preserves exact $\Sigma_{ij}$ de-correlation in normal equations \\
+Positively associated ($> 0$) & Same sign as $\Sigma_{ij}$ & Actively penalizes redundant blocks carrying joint large weights \\
+Negatively associated ($< 0$) & Opposite sign to $\Sigma_{ij}$ & Partially discounts cross-block redundancy (e.g., uniform sampling or $\sum_m z_m \ge 1$) \\
+Mutually exclusive ($p_{ij} = 0$) & $-\Sigma_{ij}$ identically (exact) & Removes $\Sigma_{ij}$ from normal equations; blocks fit $y$ independently \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Bootstrap Sampling Decomposition and Generalization Bounds}
+\label{sec:bootstrap}
+
+Restoring bootstrap row sampling via diagonal count matrices $D_t = \diag(d_{t1}, \dots, d_{tn})$ where $(d_{t1}, \dots, d_{tn}) \sim \mathrm{Multinomial}(n; \frac{1}{n}, \dots, \frac{1}{n})$, each member solves using $\Sigma_t = \frac{1}{n} H^\top D_t H$ and $r_t = \frac{1}{n} H^\top D_t y$, with random resolvent $A_t = P_t(P_t^\top \Sigma_t P_t + \lambda I)^{-1} P_t^\top$.
+
+Because $A_t$ and $r_t$ share $D_t$, they are statistically dependent ($\mathbb{E}[A_t r_t] \neq \mathbb{E}[A_t]\mathbb{E}[r_t]$), so Theorem~1 does not transfer directly. Since $\mathbb{E}[r_t] = r$, the infinite-ensemble estimator admits the exact decomposition:
+\begin{equation}
+\boxed{\bar{w}_\infty = \underbrace{\mathbb{E}_{P, D}[A_t] \, r}_{\text{Averaged inverse contribution}} + \underbrace{\mathbb{E}_{P, D}\!\left[(A_t - \mathbb{E}[A_t])(r_t - r)\right]}_{\text{Bootstrap covariance correction}}.}
+\end{equation}
+
+\begin{remark}[Operator-Jensen Caveat on Bootstrap Shrinkage]
+Holding $P = I$ (bootstrapping without column subsampling), the matrix inverse $M \mapsto M^{-1}$ is operator-convex on the SPD cone, so operator Jensen's inequality gives $\mathbb{E}_D[A_t] = \mathbb{E}_D[(\Sigma_t + \lambda I)^{-1}] \succeq (\Sigma + \lambda I)^{-1}$. Inspecting $\mathbb{E}_D[A_t] r$ alone would misleadingly suggest that bootstrapping reduces regularization. However, for a noiseless linear signal $y = H w^*$ ($r_t = \Sigma_t w^*$), the expected linear shrinkage operator satisfies
+\[
+S_{\mathrm{boot}} = \mathbb{E}_D\!\left[(\Sigma_t + \lambda I)^{-1} \Sigma_t\right] = I - \lambda \, \mathbb{E}_D\!\left[(\Sigma_t + \lambda I)^{-1}\right] \preceq (\Sigma + \lambda I)^{-1} \Sigma = S_{\mathrm{ridge}}.
+\]
+Thus bootstrapping produces \emph{net stronger signal shrinkage} precisely because the negative bootstrap covariance correction strictly outweighs the operator-Jensen shift in $\mathbb{E}_D[A_t]$. Note also that globally centering $H$ and $y$ does not make bootstrap sample means identically zero; per-member unpenalized intercepts introduce an $O(1/n)$ rank-1 centering adjustment to $\Sigma_t$ and $r_t$.
+\end{remark}
+
+\begin{proposition}[Variance Reduction and Ambient-Dimension-Free Generalization]
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Heterogeneity-driven variance reduction:} For fixed $x$, if individual readout predictions $h_t(x) = W_t^\top \Phi_{S_t}(x) + b_t$ have marginal variance $\sigma^2$ and mean pairwise correlation $\rho_{\mathrm{ens}}$, then $\Var(\hat{f}(x)) = \rho_{\mathrm{ens}} \sigma^2 + \frac{1 - \rho_{\mathrm{ens}}}{T}\sigma^2$. Subsampling across heterogeneous clustering blocks lowers cross-member collinearity and $\rho_{\mathrm{ens}}$ relative to homogeneous multi-seed ensembles of a single clusterer.
+    \item \textbf{Dimension-free Rademacher bound:} Conditioned on the fitted unsupervised map $\Phi$, $\|\Phi_{S_t}(x)\|_2 \le R$ (Proposition~2) and Ridge regularization enforces $\|W_t\|_F \le B(\lambda_t)$ for all $t$ (hence $\|W_{\mathrm{eff}}\|_F \le B$ by norm convexity). By standard Rademacher complexity bounds for norm-constrained linear classes, the supervised generalization gap scales as $\mathcal{O}(RB / \sqrt{n})$, independent of the ambient input dimension $d$.
+\end{enumerate}
+\end{proposition}
+
+\section{Algorithmic Overview and Computational Complexity}
+
+\noindent\rule{\textwidth}{0.8pt}
+\textbf{Algorithm 1: HRBF-Shared Training and Collapsed Inference}
+\vspace{0.2em}
+\hrule
+\vspace{0.4em}
+\begin{enumerate}[leftmargin=1.8em, itemsep=0.3em]
+    \item \textbf{Input:} Training set $(X \in \mathbb{R}^{n \times d}, Y \in \mathbb{R}^{n \times k})$; unsupervised learner specifications $\{\mathcal{A}_m, c_m\}_{m=1}^M$; forest size $T$; sampling policy $\mathcal{P}$ (Uniform, Stratified, or Block Dropout); Ridge penalties $\{\lambda_t\}_{t=1}^T$; variance floor $\tau > 0$.
+    \item \textbf{Parallel Unsupervised Representation Learning:}
+    \begin{itemize}[leftmargin=1.4em, itemsep=0.15em]
+        \item For $m = 1, \dots, M$ \textbf{in parallel}: fit learner $\mathcal{A}_m$ on $X$ to obtain $\phi_m$; evaluate raw block $H^{(m)} = \phi_m(X) \in \mathbb{R}^{n \times c_m}$; compute $(\mu^{(m)}, \sigma^{(m)})$ and standardize $\tilde{H}^{(m)}$ using $\sigma^{(m)} + \tau\mathbf{1}$.
+        \item Concatenate horizontally: $H \leftarrow [\tilde{H}^{(1)}, \dots, \tilde{H}^{(M)}] \in \mathbb{R}^{n \times C}$.
+    \end{itemize}
+    \item \textbf{Parallel Bagged-Subspace Readout Training:}
+    \begin{itemize}[leftmargin=1.4em, itemsep=0.15em]
+        \item For $t = 1, \dots, T$ \textbf{in parallel}: draw bootstrap row indices $B_t$ of size $n$ with replacement; draw column subset $S_t \subseteq \{1, \dots, C\}$ according to $\mathcal{P}$ (selection matrix $P_t$); center $H_{B_t, S_t}$ and $Y_{B_t}$ to form $\bar{H}_t, \bar{Y}_t$; solve $\left(\frac{1}{n}\bar{H}_t^\top \bar{H}_t + \lambda_t I_{s_t}\right) W_t = \frac{1}{n}\bar{H}_t^\top \bar{Y}_t$ via Cholesky factorization (or dual Woodbury system if $s_t > n$); recover $b_t \leftarrow \bar{y}_{B_t} - W_t^\top \bar{h}_{B_t, S_t}$.
+    \end{itemize}
+    \item \textbf{Post-Training Readout Collapse (Exact Additive Mode):}
+    \begin{itemize}[leftmargin=1.4em, itemsep=0.15em]
+        \item Compute $W_{\mathrm{eff}} \leftarrow \frac{1}{T}\sum_{t=1}^{T} P_t W_t$ and $\bar{b} \leftarrow \frac{1}{T}\sum_{t=1}^{T} b_t$.
+        \item Return $\{\phi_m\}_{m=1}^M$, scalers $\{(\mu^{(m)}, \sigma^{(m)})\}_{m=1}^M$, and collapsed readout $(W_{\mathrm{eff}}, \bar{b})$.
+    \end{itemize}
+    \item \textbf{Collapsed Inference on Test Matrix $X_{\mathrm{test}} \in \mathbb{R}^{n_{\mathrm{test}} \times d}$:}
+    \begin{itemize}[leftmargin=1.4em, itemsep=0.15em]
+        \item Project $X_{\mathrm{test}}$ through $\{\phi_m\}$ in parallel and standardize using stored $\{(\mu^{(m)}, \sigma^{(m)})\}$ to obtain $H_{\mathrm{test}} \in \mathbb{R}^{n_{\mathrm{test}} \times C}$.
+        \item Predict $\hat{Y}_{\mathrm{test}} = H_{\mathrm{test}} W_{\mathrm{eff}} + \mathbf{1}\bar{b}^\top$.
+    \end{itemize}
+\end{enumerate}
+\vspace{0.2em}
+\noindent\rule{\textwidth}{0.8pt}
+
+\begin{table}[htbp]
+\centering
+\caption{Computational complexity summary for HRBF-Shared ($s = \max_t |S_t|$).}
+\label{tab:complexity}
+\small
+\begin{tabularx}{\textwidth}{@{}l L L L@{}}
+\toprule
+\textbf{Stage} & \textbf{Time Complexity} & \textbf{Memory / Storage} & \textbf{Parallelism} \\
+\midrule
+Unsupervised Stage & $\sum_{m=1}^{M} \mathcal{T}_{\mathrm{fit}}(\mathcal{A}_m)$ & Prototype parameters + $O(nC)$ for $H$ & Parallel across $M$ learners (and restarts) \\
+Readout Training & $O\!\left(T \cdot (n s^2 + s^3 + n s k)\right)$ & $O(nC + s^2)$ per worker & Embarrassingly parallel across $T$ readouts \\
+Readout Collapse & $O(T s k)$ & $O(Ck)$ for $(W_{\mathrm{eff}}, \bar{b})$ & Parallel reduction \\
+Test Inference & $\sum_{m=1}^{M} \mathcal{T}_{\mathrm{proj}}(\mathcal{A}_m) + O(n_{\mathrm{test}} C k)$ & $O(Ck)$ readout storage (independent of $T$) & Parallel across samples and $M$ blocks \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Preemptive Reviewer Objections and Literature Positioning}
+
+Addressing four predictable peer-review questions directly strengthens the positioning of the framework:
+
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.4em]
+    \item \textbf{Strict Radiality (``FCM memberships and GMM posteriors are not strictly radial functions $g(\|x - c_j\|)$.''):}
+    Classical isotropic Gaussian RBF networks were generalized decades ago to \emph{Normalized RBF (NRBF)} networks (Moody \& Darken, 1989)---where partition-of-unity normalization couples competing prototypes---and \emph{Anisotropic / Mahalanobis RBFs}. Within this established lineage, PCM is an exact Cauchy/inverse-multiquadric RBF, SKM is a feature-weighted Gaussian RBF, GMM is a Bayes-normalized elliptical RBF, and FCM is a normalized inverse-power RBF. Classical isotropic RBFs appear transparently as a degenerate special case.
+
+    \item \textbf{Terminological Collision (``Heterogeneous RBF'' and ``Forest''):}
+    Earlier literature occasionally used ``heterogeneous RBF'' to mean mixing analytic kernel shapes (e.g., Gaussian plus thin-plate spline) around K-Means centers. HRBF is defined explicitly as \emph{algorithmic and inductive-bias heterogeneity} in unsupervised prototype extraction, not kernel-shape mixing. Similarly, because the supervised layer consists of linear Ridge models rather than decision trees---and collapses to a single matrix under additive aggregation---it is described precisely as a \emph{bagged random-subspace linear readout ensemble} inspired by Random Forest mechanics.
+
+    \item \textbf{Value of Ensembling Given Exact Linear Collapse (``If inference reduces to $HW_{\mathrm{eff}} + \mathbf{1}\bar{b}^\top$, why not fit one global Ridge regression on $H$?''):}
+    Theorems~1 and~2 answer this directly: although inference is linear in $\Phi(x)$, training via random feature subsampling over correlated heterogeneous blocks is mathematically equivalent to an anisotropic, covariance-dependent generalized Ridge estimator ($\Lambda_{\mathrm{eff}} \succeq \lambda I$) that isotropic scalar Ridge ($\lambda I_C$) cannot replicate. Moreover, independent stratified block sampling eliminates off-diagonal implicit cross-regularization through $O(\epsilon^2)$, whereas dependent or uniform sampling actively alters inter-block coupling. Including Single Global Ridge on $H$ alongside Uniform, Stratified, and Block Dropout HRBF in empirical ablations makes these theoretical distinctions directly falsifiable.
+
+    \item \textbf{Relationship to Implicit-Regularization Literature:}
+    Section~3 connects directly to prior work on dropout as adaptive $L_2$ regularization (Wager, Wang \& Liang, 2013) and implicit ridge regularization of subsampled/bagged OLS ensembles (LeJeune, Javadi \& Baraniuk, 2020; Patil, Du \& Kuchibhotla, 2023). HRBF's theoretical contribution is deriving the exact finite-sample Loewner guarantee (Theorem~1), spectral equicorrelation and simplex-singularity analysis (Section~3.3), and second-order block-perturbation theory (Theorem~2) specifically for heterogeneous multi-geometry prototype maps.
+\end{enumerate}
+
+\end{document}
