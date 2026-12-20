@@ -1,26 +1,44 @@
 cff-version: 1.2.0
-message: "If you use this software or theoretical framework, please cite it as below."
+message: "If you use this software or its associated theoretical framework, please cite this work."
 type: software
-title: "hrbf-rs: Heterogeneous Radial Basis Function Ensemble Framework"
-version: 0.1.0
+title: "hrbf-rs: Heterogeneous Radial Basis Forests (HRBF)"
+version: "0.1.0"
 date-released: 2026-12-20
 license: MIT
 repository-code: "https://github.com/kpassadis/hrbf-rs"
+
 authors:
   - family-names: "Passadis"
-    given-names: "Kostas"
+    given-names: "Konstantinos"
     email: "kpassadis@gmail.com"
-    # orcid: "https://orcid.org/0000-0000-0000-0000"  # Uncomment if you have an ORCID
+
 keywords:
+  - machine learning
   - radial basis function networks
   - ensemble learning
   - implicit regularization
+  - heterogeneous feature representations
+  - random subspace methods
+  - ridge regression
   - fuzzy clustering
+  - possibilistic clustering
   - subspace clustering
-  - rust
+  - Gaussian mixture models
+  - Rust
+
 abstract: >-
-  Initial v0.1.0 crate skeleton and theoretical specification for the
-  Heterogeneous Radial Basis Function (HRBF) ensemble architecture, combining
-  multi-geometry unsupervised prototype extractors (FCM, PCM, GMM, Subspace
-  K-Means) with bagged random-subspace Ridge readouts, exact post-training
-  linear collapse, and covariance-dependent implicit regularization.
+  Heterogeneous Radial Basis Forests (HRBF) is a proposed
+  machine learning architecture combining heterogeneous
+  unsupervised prototype-based feature extraction with
+  bagged random-subspace ridge regression ensembles.
+  The architecture integrates complementary geometric
+  representations obtained through Fuzzy C-Means,
+  Possibilistic C-Means, Gaussian Mixture Models and
+  Subspace K-Means. Its theoretical framework investigates
+  exact post-training linear readout collapse and
+  covariance-dependent implicit regularization induced
+  by random feature subsampling under fixed observations.
+  This initial research release contains the architectural
+  specification, mathematical foundations and preliminary
+  Rust implementation. Empirical validation and systematic
+  ablation studies are planned in subsequent releases.
